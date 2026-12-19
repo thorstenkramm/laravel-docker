@@ -8,7 +8,7 @@ publishing. For using the published image, see [README.md](README.md).
 - Git.
 - Docker with Buildx and Docker Compose.
 - Python 3 for the end-to-end test runner.
-- Internet access to Ubuntu, GitHub, Composer, and npm package sources.
+- Internet access to Ubuntu, NodeSource, GitHub, Composer, and npm package sources.
 - Native x86-64 and ARM64 runners, or suitable emulation for cross-platform work.
 
 Examples use a macOS/Linux shell.
@@ -52,8 +52,11 @@ Build and load an image for your host architecture:
 docker buildx build --load -t laravel-docker:local .
 ```
 
-The image uses Ubuntu 26.04's packaged PHP, MySQL, Node.js, Caddy, Redis, and
-Composer. Package versions follow the repositories at build time.
+The image uses Ubuntu 26.04's packaged PHP, MySQL, Caddy, Redis, and Composer.
+Node.js 26 comes from `https://deb.nodesource.com/node_26.x`, with npm bundled in
+the NodeSource `nodejs` package. Ubuntu's Node.js and separate npm package are
+not installed. Package versions follow their repositories at build time, with
+Node.js constrained to major version 26.
 
 To refresh the base image and reinstall packages rather than reuse cached layers:
 
@@ -140,8 +143,12 @@ while retaining the application mount. Relative paths resolve from the base
 
 - Add or change Ubuntu packages in the Dockerfile's installation step. Check
   availability and behavior on both architectures.
+- Keep Node.js on the signed NodeSource 26.x repository, with its scoped keyring
+  and APT origin preference. Do not add Ubuntu's `nodejs` or `npm` to the Ubuntu
+  package installation step. The build verifies the Node.js major version and
+  NodeSource package version.
 - Update `JSCPD_VERSION` when upgrading Jscpd, and verify compatibility with
-  Ubuntu's Node.js and actual duplicate detection.
+  Node.js 26 and actual duplicate detection.
 - Update `INBUCKET_VERSION` **and both architecture-specific SHA-256 checksums**
   when upgrading Inbucket. Confirm the archive layout still matches extraction
   with `--strip-components=1` and contains the web UI files.
@@ -225,6 +232,8 @@ as a complete development environment. Network access is required.
 It checks:
 
 - Required extensions and development tools.
+- Node.js 26, NodeSource package provenance, bundled npm, and absence of Ubuntu's
+  separate Node.js/npm packages.
 - HTTP routing, PHP-FPM, static files, and live source-code edits.
 - Manual dependency/asset commands and migrations.
 - MySQL initialization, configured credentials, and persistence across container

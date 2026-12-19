@@ -13,10 +13,10 @@ RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d \
     && chmod +x /usr/sbin/policy-rc.d \
     && apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-       ca-certificates curl unzip git tini supervisor caddy \
+       ca-certificates curl gnupg unzip git tini supervisor caddy \
        php-cli php-fpm php-mysql php-redis php-mbstring php-xml php-curl \
        php-zip php-bcmath php-intl php-gd php-sqlite3 composer libfcgi-bin \
-       mysql-server redis-server nodejs npm \
+       mysql-server redis-server \
     && rm -rf /var/lib/apt/lists/* /var/lib/mysql /var/log/mysql/* \
     && ln -s "/usr/sbin/php-fpm$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')" /usr/local/sbin/php-fpm \
     && if id ubuntu >/dev/null 2>&1; then userdel -r ubuntu; fi \
@@ -24,6 +24,26 @@ RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d \
     && useradd --uid 1000 --gid app --create-home --shell /bin/bash app \
     && mkdir -p /var/www/html /opt/inbucket \
     && chown app:app /var/www/html
+
+# NodeSource's Node.js 26 package includes npm; do not install Ubuntu's nodejs/npm.
+RUN set -eux; \
+    mkdir -p /etc/apt/keyrings; \
+    curl -fsSL --retry 3 https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key -o /tmp/nodesource.asc; \
+    gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg /tmp/nodesource.asc; \
+    chmod 0644 /etc/apt/keyrings/nodesource.gpg; \
+    rm /tmp/nodesource.asc; \
+    printf 'Types: deb\nURIs: https://deb.nodesource.com/node_26.x\nSuites: nodistro\nComponents: main\nArchitectures: %s\nSigned-By: /etc/apt/keyrings/nodesource.gpg\n' \
+        "$(dpkg --print-architecture)" > /etc/apt/sources.list.d/nodesource.sources; \
+    printf 'Package: nodejs\nPin: origin deb.nodesource.com\nPin-Priority: 600\n' > /etc/apt/preferences.d/nodejs; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nodejs; \
+    node -e 'if (process.versions.node.split(".")[0] !== "26") process.exit(1)'; \
+    case "$(dpkg-query -W -f='${Version}' nodejs)" in \
+      *nodesource*) ;; \
+      *) echo "Node.js must come from NodeSource" >&2; exit 1 ;; \
+    esac; \
+    npm --version; \
+    rm -rf /var/lib/apt/lists/*
 
 RUN set -eux; \
     case "$TARGETARCH" in \

@@ -185,6 +185,21 @@ class Suite:
         check(self.exec(name, "app", "id", "-g") == str(self.gid), "application GID remapped")
         for tool in ("composer", "node", "npm", "jscpd"):
             check(bool(self.exec(name, "app", tool, "--version")), f"{tool} runs as application user")
+        check(self.exec(name, "app", "node", "--version").startswith("v26."),
+              "Node.js 26 runs as application user")
+        check("nodesource" in self.exec(name, "dpkg-query", "-W", "-f=${Version}", "nodejs"),
+              "Node.js package comes from NodeSource")
+        check(self.exec(name, "dpkg-query", "-S", "/usr/bin/npm").startswith("nodejs:"),
+              "npm is provided by the NodeSource nodejs package")
+        packages = self.exec(name, "dpkg-query", "-W", "-f=${binary:Package} ${db:Status-Status}\\n")
+        ubuntu_node_packages = [
+            line.split()[0] for line in packages.splitlines()
+            if line.split()[-1] == "installed"
+            and (line.split()[0].split(":")[0] in ("npm", "nodejs-doc")
+                 or line.split()[0].startswith("libnode"))
+        ]
+        check(not ubuntu_node_packages,
+              f"Ubuntu Node.js/npm packages are absent: {ubuntu_node_packages}")
         status = self.exec(name, "supervisorctl", "-c", "/opt/laravel-docker/supervisord.conf",
                            "status", check=False)
         check(all(any(line.startswith(service) and "STOPPED" in line for line in status.splitlines())

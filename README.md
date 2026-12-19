@@ -12,7 +12,8 @@ The image supports **x86-64 and ARM64** and includes:
 - Ubuntu 26.04 with its packaged PHP, PHP-FPM, and MySQL.
 - Caddy for HTTP serving and Redis for caching and queues.
 - Inbucket for capturing development email.
-- Composer, Node.js, npm, and Jscpd.
+- Composer, Node.js 26 from [NodeSource](https://deb.nodesource.com/), its bundled
+  npm, and Jscpd.
 - PHP extensions for MySQL, Redis, mbstring, XML, cURL, ZIP, BCMath, Intl, GD,
   SQLite, PCNTL, and OPcache.
 
