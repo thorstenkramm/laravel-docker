@@ -176,7 +176,11 @@ Preserve the following behavior:
 - Initialize MySQL only when storage is empty or missing.
 - Preserve existing databases and credentials on later starts.
 - Reject unrecognized nonempty storage and interrupted initialization instead of
-  silently deleting or reinitializing data.
+  silently deleting or reinitializing data. Dot-files and `lost+found` do not
+  count as data.
+- After a failed initialization, remove only what that run created.
+- Let enabled queue and scheduler processes wait for the project and its
+  dependencies instead of exiting.
 - Keep dependency installation, migrations, frontend asset preparation, and
   Laravel cache generation manual.
 - Keep queue workers and the scheduler disabled unless explicitly enabled.
