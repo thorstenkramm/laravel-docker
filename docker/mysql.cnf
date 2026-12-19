@@ -1,0 +1,13 @@
+[mysqld]
+user=mysql
+datadir=/var/lib/mysql
+socket=/run/mysqld/mysqld.sock
+pid-file=/run/mysqld/mysqld.pid
+bind-address=0.0.0.0
+port=3306
+mysqlx=0
+skip-name-resolve
+skip-log-bin
+innodb-buffer-pool-size=128M
+character-set-server=utf8mb4
+collation-server=utf8mb4_unicode_ci

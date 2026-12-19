@@ -1,0 +1,18 @@
+#!/bin/bash
+set -euo pipefail
+status=$(supervisorctl -c /opt/laravel-docker/supervisord.conf status || true)
+for service in mysql redis inbucket php-fpm caddy; do
+    grep -Eq "^${service}[[:space:]]+RUNNING" <<< "$status"
+done
+if [ "$QUEUE_ENABLED" = true ]; then
+    grep -Eq '^queue[[:space:]]+RUNNING' <<< "$status"
+fi
+if [ "$SCHEDULER_ENABLED" = true ]; then
+    grep -Eq '^scheduler[[:space:]]+RUNNING' <<< "$status"
+fi
+mysqladmin --no-defaults --socket=/run/mysqld/mysqld.sock ping --silent >/dev/null 2>&1
+test "$(redis-cli ping)" = PONG
+curl -fsS --max-time 2 http://127.0.0.1:8080/_container/health >/dev/null
+curl -fsS --max-time 2 http://127.0.0.1:9000/status >/dev/null
+SCRIPT_NAME=/fpm-ping SCRIPT_FILENAME=/fpm-ping REQUEST_METHOD=GET \
+    cgi-fcgi -bind -connect 127.0.0.1:9001 | grep -q pong

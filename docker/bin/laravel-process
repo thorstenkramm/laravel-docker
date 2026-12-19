@@ -1,0 +1,19 @@
+#!/bin/bash
+set -euo pipefail
+if [ ! -f artisan ] || [ ! -f vendor/autoload.php ]; then
+    echo "$1: Mount a Laravel project and run Composer before enabling this process." >&2
+    exit 1
+fi
+for ((attempt=0; attempt<120; attempt++)); do
+    if mysqladmin --no-defaults --socket=/run/mysqld/mysqld.sock ping --silent >/dev/null 2>&1 \
+        && [ "$(redis-cli ping 2>/dev/null)" = PONG ]; then
+        case "$1" in
+            queue) exec php artisan queue:work --sleep=1 --tries=3 --timeout=60 ;;
+            scheduler) exec php artisan schedule:work ;;
+        esac
+        exit 1
+    fi
+    sleep 1
+done
+echo "$1: Timed out waiting for MySQL and Redis." >&2
+exit 1

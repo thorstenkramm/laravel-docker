@@ -1,0 +1,30 @@
+services:
+  app:
+    image: ghcr.io/thorstenkramm/laravel-docker:latest
+    build: .
+    environment:
+      APP_UID: ${APP_UID:-1000}
+      APP_GID: ${APP_GID:-1000}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-laravel}
+      MYSQL_USER: ${MYSQL_USER:-laravel}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-laravel}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
+      QUEUE_ENABLED: ${QUEUE_ENABLED:-false}
+      SCHEDULER_ENABLED: ${SCHEDULER_ENABLED:-false}
+    volumes:
+      - type: bind
+        source: ${APP_PATH:-./app}
+        target: /var/www/html
+        bind:
+          create_host_path: false
+      - mysql:/var/lib/mysql
+    ports:
+      - "127.0.0.1:${HTTP_PORT:-8080}:8080"
+      - "127.0.0.1:${MYSQL_PORT:-3306}:3306"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+      - "127.0.0.1:${SMTP_PORT:-2525}:2525"
+      - "127.0.0.1:${INBUCKET_PORT:-9000}:9000"
+    stop_grace_period: 2m
+
+volumes:
+  mysql:

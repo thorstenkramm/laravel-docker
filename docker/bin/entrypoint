@@ -1,0 +1,70 @@
+#!/bin/bash
+set -euo pipefail
+
+fail() { echo "entrypoint: $*" >&2; exit 1; }
+
+for name in APP_UID APP_GID; do
+    [[ "${!name}" =~ ^[1-9][0-9]*$ ]] || fail "$name must be a positive numeric ID."
+done
+owner=$(getent passwd "$APP_UID" | cut -d: -f1 || true)
+[[ -z "$owner" || "$owner" == app ]] || fail "APP_UID is already used by $owner."
+groupmod --non-unique --gid "$APP_GID" app
+usermod --uid "$APP_UID" --gid "$APP_GID" app
+chown -R app:app /home/app
+
+if [ "${1:-}" != serve ]; then
+    exec "$@"
+fi
+
+for name in QUEUE_ENABLED SCHEDULER_ENABLED; do
+    [[ "${!name}" == true || "${!name}" == false ]] || fail "$name must be true or false."
+done
+
+mkdir -p /run/mysqld /var/lib/mysql
+chown mysql:mysql /run/mysqld
+chmod 0755 /run/mysqld
+if [ -e /var/lib/mysql/.initializing ]; then
+    fail "MySQL initialization was interrupted. Inspect /var/lib/mysql before retrying; no data was removed."
+fi
+
+if [ ! -d /var/lib/mysql/mysql ] || [ ! -f /var/lib/mysql/mysql.ibd ]; then
+    [ -z "$(find /var/lib/mysql -mindepth 1 -maxdepth 1 -print -quit)" ] \
+        || fail "/var/lib/mysql is nonempty but not an initialized MySQL data directory; refusing to overwrite it."
+    [[ "$MYSQL_DATABASE" =~ ^[a-zA-Z0-9_]{1,64}$ ]] || fail "MYSQL_DATABASE must contain 1–64 letters, digits, or underscores."
+    [[ "$MYSQL_USER" =~ ^[a-zA-Z0-9_]{1,32}$ && "$MYSQL_USER" != root ]] || fail "MYSQL_USER must contain 1–32 letters, digits, or underscores and must not be root."
+    [ -n "$MYSQL_PASSWORD" ] && [ -n "$MYSQL_ROOT_PASSWORD" ] || fail "MySQL passwords must not be empty."
+    touch /var/lib/mysql/.initializing
+    chown -R mysql:mysql /var/lib/mysql
+    echo "entrypoint: Initializing MySQL data directory."
+    mysqld --no-defaults --initialize-insecure --user=mysql --datadir=/var/lib/mysql
+    mysqld --defaults-file=/opt/laravel-docker/mysql.cnf --skip-networking &
+    mysql_pid=$!
+    cleanup_mysql() {
+        kill -TERM "$mysql_pid" 2>/dev/null || true
+        wait "$mysql_pid" || true
+    }
+    trap cleanup_mysql EXIT
+    trap 'exit 143' TERM
+    trap 'exit 130' INT
+    ready=false
+    for ((attempt=0; attempt<120; attempt++)); do
+        kill -0 "$mysql_pid" 2>/dev/null || fail "Temporary MySQL server exited."
+        if mysql --no-defaults --socket=/run/mysqld/mysqld.sock -uroot -e 'SELECT 1' >/dev/null 2>&1; then
+            ready=true
+            break
+        fi
+        sleep 1
+    done
+    "$ready" || fail "Timed out waiting for MySQL initialization."
+    php /opt/laravel-docker/mysql-init.php
+    kill -TERM "$mysql_pid"
+    wait "$mysql_pid"
+    trap - EXIT TERM INT
+    rm /var/lib/mysql/.initializing
+    echo "entrypoint: MySQL initialization complete."
+else
+    echo "entrypoint: Reusing existing MySQL data; initialization variables are ignored."
+    chown -R mysql:mysql /var/lib/mysql
+fi
+
+exec /usr/bin/supervisord -c /opt/laravel-docker/supervisord.conf
