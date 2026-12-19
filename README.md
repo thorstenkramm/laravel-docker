@@ -14,6 +14,7 @@ The image supports **x86-64 and ARM64** and includes:
 - Inbucket for capturing development email.
 - Composer, Node.js 26 from [NodeSource](https://deb.nodesource.com/), its bundled
   npm, and Jscpd.
+- Chromium and Liberation/Noto fonts for generating PDFs with headless Chrome.
 - PHP extensions for MySQL, Redis, mbstring, XML, cURL, ZIP, BCMath, Intl, GD,
   SQLite, PCNTL, and OPcache.
 
@@ -30,6 +31,7 @@ database files on your computer.
 - [Services and ports](#services-and-ports)
 - [Environment variables](#environment-variables)
 - [Daily use](#daily-use)
+- [Generate PDFs from Laravel](#generate-pdfs-from-laravel)
 - [Run with Docker directly](#run-with-docker-directly)
 - [Troubleshooting](#troubleshooting)
 
@@ -381,6 +383,8 @@ Enter the root password set during initial database creation.
 | `MYSQL_ROOT_PASSWORD` | `root` | Initial local root password |
 | `QUEUE_ENABLED` | `false` | Start the Laravel queue worker |
 | `SCHEDULER_ENABLED` | `false` | Start the Laravel scheduler |
+| `PUPPETEER_EXECUTABLE_PATH` | `/usr/bin/chromium` | Bundled browser for Puppeteer |
+| `PUPPETEER_SKIP_DOWNLOAD` | `true` | Use the installed browser instead of downloading Chrome during npm installation |
 
 Boolean values must be `true` or `false`. Database names accept 1–64 letters,
 digits, or underscores, except the reserved names `mysql`, `sys`,
@@ -476,6 +480,47 @@ The host directories remain in place. Use a published version tag instead of
 `latest` when you want to keep a particular release. Back up important database
 data before upgrading.
 
+## Generate PDFs from Laravel
+
+Chromium is installed at **`/usr/bin/chromium`** on both AMD64 and ARM64.
+Liberation, Noto Core, and Noto Color Emoji fonts are included.
+
+For example, install Browsershot and Puppeteer in your Laravel project:
+
+```sh
+docker compose exec app app composer require spatie/browsershot
+docker compose exec app app npm install puppeteer
+```
+
+The image sets `PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium` and
+`PUPPETEER_SKIP_DOWNLOAD=true`, so Puppeteer uses the bundled browser. These
+application dependencies remain part of your mounted project.
+
+Generate a PDF from application-rendered HTML:
+
+```php
+use Spatie\Browsershot\Browsershot;
+
+$html = '<!doctype html><meta charset="utf-8"><h1>Invoice</h1><p>Total: 42 €</p>';
+$path = storage_path('app/invoice.pdf');
+
+Browsershot::html($html)
+    ->setChromePath('/usr/bin/chromium')
+    ->noSandbox()
+    ->addChromiumArguments(['disable-dev-shm-usage'])
+    ->format('A4')
+    ->savePdf($path);
+```
+
+Use your rendered Blade view as `$html` for application documents. The PDF is
+saved in your mounted project's `storage/app` directory with the configured
+application user's ownership. PHP-FPM has a writable home directory at
+`/home/app` for the browser's configuration and cache.
+
+The example disables Chromium's sandbox for container compatibility; use it for
+trusted application HTML. `disable-dev-shm-usage` avoids depending on Docker's
+small default shared-memory allocation.
+
 ## Run with Docker directly
 
 If you prefer `docker run`, set your existing project path and MySQL directory:
@@ -533,6 +578,9 @@ Both host directories remain after the container is removed.
 | Connection refused from Laravel | Use `127.0.0.1` and internal ports; inspect the service logs. |
 | Host port already allocated | Set a different host `*_PORT` value and recreate the container. |
 | Queue worker or scheduler fails | Confirm Composer dependencies, `artisan`, and Laravel configuration are present. |
+| PDF generation cannot find Chrome | Use `/usr/bin/chromium` and install the project's Browsershot/Puppeteer dependencies. |
+| Chromium reports no usable sandbox | Use the documented `noSandbox()` configuration for trusted application HTML. |
+| PDF output cannot be written | Ensure the destination under `storage/` is writable by the configured application user. |
 | Old Laravel settings remain active | Run `php artisan config:clear` through `app` and restart long-lived workers. |
 | Invalid or interrupted MySQL initialization | Inspect the logs and preserve needed data before replacing the directory. |
 

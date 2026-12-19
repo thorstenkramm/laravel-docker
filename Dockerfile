@@ -59,6 +59,25 @@ RUN set -eux; \
     npm cache clean --force; \
     jscpd --version
 
+# Ubuntu's chromium-browser requires Snap. Use native Chromium packages for both
+# architectures, allowing only Chromium packages from the XtraDeb PPA.
+RUN set -eux; \
+    curl -fsSL --retry 3 'https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x5301FA4FD93244FBC6F6149982BB6851C64F6880' -o /tmp/xtradeb.asc; \
+    test "$(gpg --show-keys --with-colons /tmp/xtradeb.asc | awk -F: '$1 == "fpr" { print $10; exit }')" = '5301FA4FD93244FBC6F6149982BB6851C64F6880'; \
+    gpg --dearmor -o /etc/apt/keyrings/xtradeb.gpg /tmp/xtradeb.asc; \
+    chmod 0644 /etc/apt/keyrings/xtradeb.gpg; \
+    rm /tmp/xtradeb.asc; \
+    printf 'Types: deb\nURIs: https://ppa.launchpadcontent.net/xtradeb/apps/ubuntu\nSuites: resolute\nComponents: main\nArchitectures: %s\nSigned-By: /etc/apt/keyrings/xtradeb.gpg\n' \
+        "$(dpkg --print-architecture)" > /etc/apt/sources.list.d/xtradeb.sources; \
+    printf 'Package: chromium chromium-common chromium-sandbox\nPin: release o=LP-PPA-xtradeb-apps\nPin-Priority: 600\n\nPackage: *\nPin: release o=LP-PPA-xtradeb-apps\nPin-Priority: -1\n' \
+        > /etc/apt/preferences.d/xtradeb; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        chromium chromium-sandbox fonts-liberation fonts-noto-core fonts-noto-color-emoji; \
+    test -x /usr/bin/chromium; \
+    test -x /usr/lib/chromium/chromium; \
+    rm -rf /var/lib/apt/lists/*
+
 COPY docker/ /opt/laravel-docker/
 RUN chmod +x /opt/laravel-docker/bin/* \
     && ln -s /opt/laravel-docker/bin/app /usr/local/bin/app \
@@ -67,6 +86,7 @@ RUN chmod +x /opt/laravel-docker/bin/* \
     && phpenmod laravel-development
 
 ENV APP_UID=1000 APP_GID=1000 \
+    PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium PUPPETEER_SKIP_DOWNLOAD=true \
     MYSQL_DATABASE=laravel MYSQL_USER=laravel MYSQL_PASSWORD=laravel MYSQL_ROOT_PASSWORD=root \
     QUEUE_ENABLED=false SCHEDULER_ENABLED=false \
     INBUCKET_SMTP_ADDR=0.0.0.0:2525 INBUCKET_WEB_ADDR=0.0.0.0:9000 \

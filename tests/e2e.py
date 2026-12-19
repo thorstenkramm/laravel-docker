@@ -170,6 +170,7 @@ class Suite:
         (self.project / "public/e2e-live.php").write_text("<?php echo 'before-edit';")
         (self.project / "package.json").write_text(json.dumps({
             "private": True,
+            "dependencies": {"puppeteer": "26.3.0"},
             "scripts": {"build": "node -e \"require('fs').writeFileSync('public/built.txt', 'built')\""},
         }))
 
@@ -200,6 +201,8 @@ class Suite:
         ]
         check(not ubuntu_node_packages,
               f"Ubuntu Node.js/npm packages are absent: {ubuntu_node_packages}")
+        check("Chromium" in self.exec(name, "app", "chromium", "--version"),
+              "native Chromium runs as application user")
         status = self.exec(name, "supervisorctl", "-c", "/opt/laravel-docker/supervisord.conf",
                            "status", check=False)
         check(all(any(line.startswith(service) and "STOPPED" in line for line in status.splitlines())
@@ -209,9 +212,23 @@ class Suite:
                           '$p=new PDO("mysql:host=127.0.0.1;dbname=e2e","tester",getenv("DB_PASSWORD")); echo count($p->query("SHOW TABLES")->fetchAll());')
         check(tables == "0", "startup does not run Laravel migrations")
         self.exec(name, "app", "php", "artisan", "migrate", "--force")
+        self.exec(name, "app", "composer", "require", "spatie/browsershot:5.5.5",
+                  "--no-interaction", "--no-scripts", "--update-no-dev", timeout=600)
         self.exec(name, "app", "npm", "install", "--no-audit", "--no-fund")
         self.exec(name, "app", "npm", "run", "build")
         check(self.get(name, "/built.txt", as_json=False) == "built", "manual npm build served over HTTP")
+        with urllib.request.urlopen(self.url(name, 8080, "/e2e/pdf"), timeout=90) as response:
+            pdf = response.read()
+            check(response.headers.get_content_type() == "application/pdf",
+                  "Laravel serves a Chromium-generated PDF")
+        check(pdf.startswith(b"%PDF-") and pdf.rstrip().endswith(b"%%EOF") and len(pdf) > 1000,
+              "Browsershot and Puppeteer produce a complete PDF with system Chromium")
+        owner = (self.project / "storage/app/e2e.pdf").stat()
+        check((owner.st_uid, owner.st_gid) == (self.uid, self.gid),
+              "PDF generated through PHP-FPM has configured host ownership")
+        check(self.exec(name, "app", "sh", "-c",
+                        'test "$PUPPETEER_SKIP_DOWNLOAD" = true && test ! -d "$HOME/.cache/puppeteer" && echo skipped') == "skipped",
+              "Puppeteer uses the bundled Chromium without downloading another browser")
         check(self.get(name, "/e2e-static.txt", as_json=False) == "static served by Caddy", "static HTTP serving")
         check(self.get(name, "/e2e-live.php", as_json=False) == "before-edit", "PHP served by FPM")
         (self.project / "public/e2e-live.php").write_text("<?php echo 'after-edit';")
