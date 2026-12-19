@@ -1,9 +1,15 @@
 #!/bin/bash
 set -euo pipefail
-if [ ! -f artisan ] || [ ! -f vendor/autoload.php ]; then
-    echo "$1: Mount a Laravel project and run Composer before enabling this process." >&2
-    exit 1
-fi
+# Wait instead of exiting: repeated fast exits would leave the process FATAL in
+# Supervisor, and it would not start after a later `composer install`.
+announced=false
+until [ -f artisan ] && [ -f vendor/autoload.php ]; do
+    if [ "$announced" = false ]; then
+        echo "$1: Waiting for a mounted Laravel project with Composer dependencies installed." >&2
+        announced=true
+    fi
+    sleep 2
+done
 for ((attempt=0; attempt<120; attempt++)); do
     if mysqladmin --no-defaults --socket=/run/mysqld/mysqld.sock ping --silent >/dev/null 2>&1 \
         && [ "$(redis-cli ping 2>/dev/null)" = PONG ]; then

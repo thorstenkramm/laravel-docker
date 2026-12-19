@@ -24,28 +24,44 @@ mkdir -p /run/mysqld /var/lib/mysql
 chown mysql:mysql /run/mysqld
 chmod 0755 /run/mysqld
 if [ -e /var/lib/mysql/.initializing ]; then
-    fail "MySQL initialization was interrupted. Inspect /var/lib/mysql before retrying; no data was removed."
+    fail "MySQL initialization was interrupted and could not be cleaned up. Inspect /var/lib/mysql before retrying; no data was removed."
 fi
 
 if [ ! -d /var/lib/mysql/mysql ] || [ ! -f /var/lib/mysql/mysql.ibd ]; then
-    [ -z "$(find /var/lib/mysql -mindepth 1 -maxdepth 1 -print -quit)" ] \
+    # Dot-files (.DS_Store, .gitkeep) and a filesystem's lost+found do not make
+    # the directory nonempty; MySQL initializes next to them.
+    mysql_entries=(/var/lib/mysql -mindepth 1 -maxdepth 1 ! -name '.*' ! -name lost+found)
+    [ -z "$(find "${mysql_entries[@]}" -print -quit)" ] \
         || fail "/var/lib/mysql is nonempty but not an initialized MySQL data directory; refusing to overwrite it."
     [[ "$MYSQL_DATABASE" =~ ^[a-zA-Z0-9_]{1,64}$ ]] || fail "MYSQL_DATABASE must contain 1–64 letters, digits, or underscores."
+    case "${MYSQL_DATABASE,,}" in
+        mysql|sys|information_schema|performance_schema)
+            fail "MYSQL_DATABASE must not be the reserved name $MYSQL_DATABASE." ;;
+    esac
     [[ "$MYSQL_USER" =~ ^[a-zA-Z0-9_]{1,32}$ && "$MYSQL_USER" != root ]] || fail "MYSQL_USER must contain 1–32 letters, digits, or underscores and must not be root."
     [ -n "$MYSQL_PASSWORD" ] && [ -n "$MYSQL_ROOT_PASSWORD" ] || fail "MySQL passwords must not be empty."
     touch /var/lib/mysql/.initializing
+    mysql_pid=
+    # The directory held no data when this run started, so everything matched
+    # here was created by it and a failed attempt can be undone safely.
+    cleanup_mysql() {
+        if [ -n "$mysql_pid" ]; then
+            kill -TERM "$mysql_pid" 2>/dev/null || true
+            wait "$mysql_pid" || true
+        fi
+        echo "entrypoint: MySQL initialization failed; removing the incomplete data it created." >&2
+        if find "${mysql_entries[@]}" -exec rm -rf {} +; then
+            rm -f /var/lib/mysql/.initializing
+        fi
+    }
+    trap cleanup_mysql EXIT
+    trap 'exit 143' TERM
+    trap 'exit 130' INT
     chown -R mysql:mysql /var/lib/mysql
     echo "entrypoint: Initializing MySQL data directory."
     mysqld --no-defaults --initialize-insecure --user=mysql --datadir=/var/lib/mysql
     mysqld --defaults-file=/opt/laravel-docker/mysql.cnf --skip-networking &
     mysql_pid=$!
-    cleanup_mysql() {
-        kill -TERM "$mysql_pid" 2>/dev/null || true
-        wait "$mysql_pid" || true
-    }
-    trap cleanup_mysql EXIT
-    trap 'exit 143' TERM
-    trap 'exit 130' INT
     ready=false
     for ((attempt=0; attempt<120; attempt++)); do
         kill -0 "$mysql_pid" 2>/dev/null || fail "Temporary MySQL server exited."

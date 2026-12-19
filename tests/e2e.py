@@ -82,7 +82,7 @@ class Suite:
         self.volumes.append(name)
         return name
 
-    def start(self, suffix, volume=None, enabled=False, project=True, extra_env=None):
+    def start(self, suffix, volume=None, enabled=False, project=True, extra_env=None, mounts=()):
         name = f"{self.prefix}-{suffix}"
         self.containers.append(name)
         args = ["run", "-d", "--platform", self.platform, "--name", name,
@@ -99,6 +99,8 @@ class Suite:
         if volume:
             mount_type = "bind" if isinstance(volume, Path) else "volume"
             args += ["--mount", f"type={mount_type},src={volume},dst=/var/lib/mysql"]
+        for mount in mounts:
+            args += ["--mount", mount]
         self.docker(*args, self.image)
         return name
 
@@ -124,6 +126,12 @@ class Suite:
         with urllib.request.urlopen(self.url(name, port, path), timeout=10) as response:
             data = response.read().decode()
         return json.loads(data) if as_json else data
+
+    def rejected(self, name, description):
+        wait_for(description, lambda: self.docker(
+            "inspect", "--format", "{{.State.Running}}", name) == "false")
+        check(self.docker("inspect", "--format", "{{.State.ExitCode}}", name) != "0", description)
+        return self.docker("logs", name)
 
     def stop(self, name):
         self.docker("stop", name)
@@ -231,11 +239,23 @@ class Suite:
                         f'$p=new PDO("mysql:host={ip};dbname=e2e","tester",getenv("DB_PASSWORD")); echo $p->query("SELECT 1")->fetchColumn();') == "1",
               "MySQL accepts non-loopback connections")
         self.stop(name)
+        # Enabled processes must wait for a project that is not ready yet, not give up.
+        (self.project / "artisan").rename(self.project / "artisan.aside")
         name = self.start("enabled", data, enabled=True, extra_env={
             "MYSQL_DATABASE": "ignored", "MYSQL_USER": "ignored",
             "MYSQL_PASSWORD": "ignored", "MYSQL_ROOT_PASSWORD": "ignored",
         })
         self.healthy(name)
+        wait_for("optional processes announce waiting", lambda: all(
+            f"{process}: Waiting for a mounted Laravel project" in self.docker("logs", name)
+            for process in ("queue", "scheduler")))
+        time.sleep(10)  # Longer than Supervisor needs to give up on a process that exits.
+        status = self.exec(name, "supervisorctl", "-c", "/opt/laravel-docker/supervisord.conf",
+                           "status", check=False)
+        check(all(any(line.startswith(service) and "RUNNING" in line for line in status.splitlines())
+                  for service in ("queue", "scheduler")),
+              "enabled processes wait for an incomplete project")
+        (self.project / "artisan.aside").rename(self.project / "artisan")
         state = self.get(name, "/e2e/read")
         check(state["database"] == 1, "MySQL data survives container recreation")
         check(True, "initialization variables do not change existing database credentials")
@@ -269,20 +289,37 @@ class Suite:
                     "--mount", f"type=volume,src={invalid},dst=/data", self.image,
                     "-c", "echo preserve-me > /data/sentinel")
         rejected = self.start("invalid", invalid, project=False)
-        wait_for("invalid data rejected", lambda: self.docker(
-            "inspect", "--format", "{{.State.Running}}", rejected) == "false")
-        check(self.docker("inspect", "--format", "{{.State.ExitCode}}", rejected) != "0",
-              "invalid nonempty MySQL directory fails startup")
-        check("refusing to overwrite" in self.docker("logs", rejected), "invalid storage has useful diagnostics")
+        logs = self.rejected(rejected, "invalid nonempty MySQL directory fails startup")
+        check("refusing to overwrite" in logs, "invalid storage has useful diagnostics")
         check(self.docker("run", "--rm", "--platform", self.platform, "--entrypoint", "/bin/cat",
                           "--mount", f"type=volume,src={invalid},dst=/data", self.image, "/data/sentinel")
               == "preserve-me", "invalid storage contents are preserved")
-        # The host-directory workflow must work as well as a named volume.
+        # The host-directory workflow must work as well as a named volume. Incidental
+        # files from the host or filesystem do not make a new directory nonempty.
         bind_data = self.temp / "mysql"
-        bind_data.mkdir()
+        (bind_data / "lost+found").mkdir(parents=True)
+        (bind_data / ".DS_Store").write_text("finder")
+        # A reserved database name is rejected before anything is written.
+        reserved = self.start("reserved", bind_data, project=False, extra_env={"MYSQL_DATABASE": "sys"})
+        logs = self.rejected(reserved, "reserved MySQL database name fails startup")
+        check("reserved name" in logs, "reserved database name has useful diagnostics")
+        check(sorted(entry.name for entry in bind_data.iterdir()) == [".DS_Store", "lost+found"],
+              "rejected settings leave the MySQL directory untouched")
+        # A failed initialization must not leave the directory unusable.
+        broken_init = self.temp / "broken-init.php"
+        broken_init.write_text("<?php fwrite(STDERR, 'broken-init'); exit(1);")
+        broken = self.start("broken", bind_data, project=False, mounts=[
+            f"type=bind,src={broken_init},dst=/opt/laravel-docker/mysql-init.php,readonly"])
+        logs = self.rejected(broken, "failed MySQL initialization fails startup")
+        check("broken-init" in logs and "removing the incomplete data" in logs,
+              "failed initialization has useful diagnostics")
+        check(sorted(entry.name for entry in bind_data.iterdir()) == [".DS_Store", "lost+found"],
+              "failed initialization removes only the data it created")
         bound = self.start("bind", bind_data, project=False)
         self.healthy(bound)
-        check((bind_data / "mysql.ibd").is_file(), "empty bind-mounted MySQL directory is initialized")
+        check((bind_data / "mysql.ibd").is_file(),
+              "bind-mounted MySQL directory is initialized after a failed attempt")
+        check((bind_data / ".DS_Store").read_text() == "finder", "incidental files are preserved")
         self.stop(bound)
         # Root-owned MySQL files on Linux need container-side cleanup.
         self.docker("run", "--rm", "--platform", self.platform, "--entrypoint", "/bin/sh",

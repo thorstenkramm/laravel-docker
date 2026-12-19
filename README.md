@@ -289,7 +289,8 @@ the application UID/GID.
 
 ### Initialization
 
-The local MySQL directory should be empty when creating a new database.
+The local MySQL directory should be empty when creating a new database. Dot-files
+such as `.DS_Store` and a filesystem's `lost+found` directory are ignored.
 The image initializes it and applies `MYSQL_DATABASE`, `MYSQL_USER`,
 `MYSQL_PASSWORD`, and `MYSQL_ROOT_PASSWORD` once.
 
@@ -297,9 +298,11 @@ When storage is already initialized, its databases and credentials are preserved
 Editing the `MYSQL_*` settings does **not** reset an existing database or password.
 Use the existing credentials, or change them through SQL.
 
-Nonempty unrecognized storage is rejected without deleting files. An interrupted
-initialization leaves a `.initializing` marker; inspect the logs before recovery.
-Removing that marker alone does not repair an incomplete database.
+Nonempty unrecognized storage is rejected without deleting files. If
+initialization fails, the image removes the incomplete data it created, so you
+can correct the settings and start again. If the container is killed during
+initialization, a `.initializing` marker remains; inspect the logs before
+recovery. Removing that marker alone does not repair an incomplete database.
 
 ### Stopping and restarting
 
@@ -379,7 +382,8 @@ Enter the root password set during initial database creation.
 | `SCHEDULER_ENABLED` | `false` | Start the Laravel scheduler |
 
 Boolean values must be `true` or `false`. Database names accept 1–64 letters,
-digits, or underscores. Usernames accept 1–32 of those characters and cannot be
+digits, or underscores, except the reserved names `mysql`, `sys`,
+`information_schema`, and `performance_schema`. Usernames accept 1–32 of those characters and cannot be
 `root`. Initial passwords must be nonempty.
 
 ### Settings used by the Compose example
@@ -430,6 +434,9 @@ Apply the settings:
 ```sh
 docker compose up -d
 ```
+
+If the project or its Composer dependencies are missing, both processes wait and
+start as soon as `artisan` and `vendor/autoload.php` exist.
 
 The queue worker uses Laravel's configured queue connection and processes one
 job at a time, with three attempts and a 60-second timeout. Set
